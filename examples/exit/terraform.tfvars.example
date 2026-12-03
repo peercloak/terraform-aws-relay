@@ -1,0 +1,15 @@
+# Copy to terraform.tfvars and fill in. The token goes in TF_VAR_enrollment_token.
+region         = "us-east-1"
+name           = "exit-1"
+controller_url = "https://api.example.com"
+vpc_id         = "vpc-0123456789abcdef0"
+subnet_id      = "subnet-0123456789abcdef0"
+
+# Either the image from the relay's image_info, or the account to look it up in.
+ami_id = "ami-0123456789abcdef0"
+# image_owner_account_id = "123456789012"
+
+tags = {
+  Project     = "peercloak-relay"
+  Environment = "prod"
+}

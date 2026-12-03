@@ -1,0 +1,8 @@
+#cloud-config
+# The relay's settings for its first boot. cloud-init writes the file once, and the
+# relay removes it when it has enrolled.
+write_files:
+  - path: /etc/peercloak-relay/enroll.json
+    permissions: "0600"
+    owner: root:root
+    content: ${jsonencode(enrollment)}
