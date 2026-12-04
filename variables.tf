@@ -36,7 +36,8 @@ variable "enrollment_token" {
   description = <<-EOT
     The relay's single-use enrollment token. Required whenever the instance is planned, but only
     used when it is created: a later apply ignores a different value. Leave it empty only to
-    create the Elastic IP first, with -target. Terraform keeps it in the state file.
+    create the Elastic IP first, with -target. It is not in the state (the AWS provider keeps a
+    hash of the user data); a saved plan holds it.
   EOT
 
   validation {

@@ -71,8 +71,11 @@ no key pair, so a login uses EC2 Instance Connect. Session Manager works without
 
 ## Secrets
 
-The token is in the instance's user data and in your Terraform state and saved plans. It works once
-and expires. Keep the state somewhere only the people who run Terraform can read.
+The token is in the instance's user data for as long as the instance exists, where anyone in the
+account with `ec2:DescribeInstanceAttribute` on it can read it, and in any plan you save with
+`terraform plan -out`. It is not in the Terraform state: the AWS provider keeps only a hash of the
+user data. It works once and expires, so it is worthless once the relay has enrolled. Keep saved
+plans somewhere only the people who run Terraform can read.
 
 ## Inputs
 
