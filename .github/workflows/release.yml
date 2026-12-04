@@ -1,0 +1,105 @@
+name: Release
+
+# Publishes a release of this module when an annotated tag vMAJOR.MINOR.PATCH is pushed to a
+# commit on main: the module archive, its SHA-256, and a keyless signature of the archive
+# made with this workflow's GitHub OIDC identity (Sigstore). No credential is stored: the
+# release is created with this run's own token, and the signature names this repository's
+# workflow, which is what a customer checks.
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    name: Release ${{ github.ref_name }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write # create the release
+      id-token: write # the keyless signature
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Check the tag
+        id: tag
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          if ! [[ "$TAG" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
+            echo "::error::$TAG is not vMAJOR.MINOR.PATCH"; exit 1
+          fi
+          # checkout fetches the tag lightweight; read the real object.
+          git fetch --no-tags origin "+refs/tags/$TAG:refs/tags/$TAG"
+          if [ "$(git cat-file -t "refs/tags/$TAG")" != tag ]; then
+            echo "::error::$TAG is not an annotated tag"; exit 1
+          fi
+          commit="$(git rev-parse "refs/tags/$TAG^{commit}")"
+          if ! git merge-base --is-ancestor "$commit" origin/main; then
+            echo "::error::$TAG names $commit, which is not on main"; exit 1
+          fi
+          echo "version=${TAG#v}" >> "$GITHUB_OUTPUT"
+          echo "commit=$commit" >> "$GITHUB_OUTPUT"
+
+      - name: Build the archive
+        id: archive
+        env:
+          TAG: ${{ github.ref_name }}
+          VERSION: ${{ steps.tag.outputs.version }}
+        run: |
+          set -euo pipefail
+          name="terraform-aws-relay-$VERSION.tar.gz"
+          # git archive takes its times from the commit, and gzip -n leaves out its own, so
+          # the same commit always gives the same archive.
+          git archive --format=tar --prefix="terraform-aws-relay-$VERSION/" "refs/tags/$TAG" | gzip -n -9 > "$name"
+          sha256sum "$name" > "$name.sha256"
+          cat "$name.sha256"
+          echo "name=$name" >> "$GITHUB_OUTPUT"
+
+      - name: Install cosign
+        uses: sigstore/cosign-installer@398d4b0eeef1380460a10c8013a76f728fb906ac # v3.9.1
+
+      - name: Sign the archive
+        env:
+          NAME: ${{ steps.archive.outputs.name }}
+        run: cosign sign-blob --yes --bundle "$NAME.sigstore.json" "$NAME"
+
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+          NAME: ${{ steps.archive.outputs.name }}
+          COMMIT: ${{ steps.tag.outputs.commit }}
+          REPO: ${{ github.repository }}
+          WORKFLOW_REF: ${{ github.workflow_ref }}
+        run: |
+          set -euo pipefail
+          # The identity the signature carries: this workflow at this tag.
+          identity="https://github.com/${WORKFLOW_REF%@*}@refs/tags/$TAG"
+          cat > notes.md <<NOTES
+          Module commit \`$COMMIT\`. A PeerCloak deploy kit names it as
+          \`git::https://github.com/$REPO.git?ref=$COMMIT\`.
+
+          Check the release before \`terraform init\`. Terraform checks none of this.
+
+          \`\`\`
+          git ls-remote https://github.com/$REPO.git "refs/tags/$TAG^{}"   # must print $COMMIT
+          gh release download $TAG -R $REPO
+          sha256sum -c $NAME.sha256
+          cosign verify-blob $NAME --bundle $NAME.sigstore.json \\
+            --certificate-identity "$identity" \\
+            --certificate-oidc-issuer https://token.actions.githubusercontent.com
+          \`\`\`
+          NOTES
+          gh release create "$TAG" --verify-tag --title "$TAG" --notes-file notes.md \
+            "$NAME" "$NAME.sha256" "$NAME.sigstore.json"
