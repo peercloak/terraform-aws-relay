@@ -1,20 +1,13 @@
-# PeerCloak customer relay (AWS)
+# PeerCloak customer relay on AWS
 
-A Terraform module that runs a PeerCloak relay in your AWS account: one instance of the relay
-image, an Elastic IP and a security group. PeerCloak gets no access to your account.
-
-For what a customer relay is, what PeerCloak can see, what is not metered and how to get your account on
-the image share list, read PeerCloak's customer relay guide first.
-
-Needs Terraform 1.5 or later, the AWS provider 5.0 or later, a public subnet, and the relay image
-shared with your AWS account (give PeerCloak your 12 digit account ID).
+Use this Terraform module to run a relay, an exit node, or both in your own AWS account. You operate the instance and pay the AWS charges. This self-deployed option uses your AWS credentials locally and grants PeerCloak no role in your account. If devices cannot connect directly and your relay is unavailable, they may use PeerCloak's shared relay.
 
 ## Deploy
 
-Start from the example for your relay's mode: [relay](examples/relay), [exit](examples/exit) or
-[both](examples/both). Copy `terraform.tfvars.example` to `terraform.tfvars` and fill it in.
+You need Terraform 1.5 or later, the AWS provider 5.0 or later, a public subnet, and access to the relay image in your region. To request image access, send your 12-digit AWS account ID to support@peercloak.com.
 
-1. Create the address first:
+1. Open the example for [relay](examples/relay), [exit](examples/exit), or [both](examples/both). Copy `terraform.tfvars.example` to `terraform.tfvars` and set the values for your environment.
+2. In that example directory, reserve your address:
 
    ```sh
    terraform init
@@ -22,20 +15,7 @@ Start from the example for your relay's mode: [relay](examples/relay), [exit](ex
    terraform output public_ip
    ```
 
-2. In PeerCloak, create the relay with the same region and mode, and with that address as
-   `expected_public_ip`, so that its token works from nowhere else. Note the enrollment token, shown
-   once and valid for an hour by default. Set `ami_id` to the image `image_info` names for your
-   processor, or set `image_owner_account_id` and let the module look it up.
-
-3. Create the relay:
-
-   ```sh
-   export TF_VAR_enrollment_token='pcr1_...'
-   terraform apply
-   ```
-
-You can do it in one apply by creating the relay in PeerCloak first, without `expected_public_ip`.
-The token then works from any address until it is used.
+3. In the dashboard, add the relay with that public address and the same region and mode. Use the image ID for your region and architecture, or supply the image owner's AWS account ID for lookup. Store the enrollment token securely and supply it as `TF_VAR_enrollment_token` when running `terraform apply`. Check that the relay appears online.
 
 ## What it opens
 
@@ -49,33 +29,13 @@ All IPv4 traffic may leave. SSH is closed unless you set `allowed_ssh_cidrs`; th
 no key pair, so a login uses EC2 Instance Connect. Session Manager works without any open port
 (`enable_ssm`, on by default).
 
-## Later changes
+## Replace or remove an instance
 
-- **The token** is needed whenever Terraform plans the instance, because the variable is checked
-  every time. After the relay exists any of its earlier tokens will do: a different value changes
-  nothing. `terraform destroy` needs none.
-- **A new image or a new token never changes a running relay.** `ami_id` and the startup settings
-  are read when the instance is created.
-- **To replace the instance** (a new image, or a lost machine), issue a new enrollment token for the
-  relay and run:
+To replace an instance, choose **Re-enroll** in the dashboard and supply the fresh token before running `terraform apply -replace=module.relay.aws_instance.this`. The Elastic IP stays with the deployment. A new image or token alone does not update a running instance. Changing subnet or VPC also requires a fresh token. An instance type change stops and starts the instance. An architecture change requires explicit replacement.
 
-  ```sh
-  export TF_VAR_enrollment_token='pcr1_...'
-  terraform apply -replace=module.relay.aws_instance.this
-  ```
+Terraform plans for the instance require a nonempty token value, including after enrollment. Restrict access to saved plans and EC2 user data because they can contain the token. Keep credentials out of version control and shell history.
 
-  The Elastic IP stays. For an exit relay the new instance registers a new node, which takes the
-  old one's place.
-- Changing `subnet_id` or `vpc_id` replaces the instance too, so it also needs a new token.
-- Changing `instance_type` stops and starts the instance. Changing `architecture` needs `-replace`.
-
-## Secrets
-
-The token is in the instance's user data for as long as the instance exists, where anyone in the
-account with `ec2:DescribeInstanceAttribute` on it can read it, and in any plan you save with
-`terraform plan -out`. It is not in the Terraform state: the AWS provider keeps only a hash of the
-user data. It works once and expires, so it is worthless once the relay has enrolled. Keep saved
-plans somewhere only the people who run Terraform can read.
+To decommission, delete the relay in the dashboard and run `terraform destroy` in its deployment directory. Destroy does not require an enrollment token. Dashboard deletion stops new credentials. Existing credentials can open connections for up to 1 hour, and established connections can continue for up to 24 hours. Terminate the instance to stop forwarding sooner.
 
 ## Inputs
 
@@ -101,8 +61,3 @@ plans somewhere only the people who run Terraform can read.
 | `public_ip` | The Elastic IP |
 | `instance_id` | The instance |
 | `security_group_id` | The security group |
-
-## Checking the module
-
-`scripts/test-relay-module.sh` formats, validates and tests it against a mocked AWS provider. It
-creates nothing.

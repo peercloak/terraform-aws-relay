@@ -12,8 +12,7 @@ locals {
     turn_tcp = { when = local.serves_turn, protocol = "tcp", from = 3478, to = 3478, description = "TURN over TCP" }
     # The ports turn-server relays on.
     turn_relay = { when = local.serves_turn, protocol = "udp", from = 49152, to = 65535, description = "TURN relay ports" }
-    # The default ephemeral ports of Linux, which hold the sockets devices connect to
-    # directly, and the WireGuard port 51820.
+    # Inbound UDP for direct connections to an exit node.
     exit_direct = { when = local.hosts_exit, protocol = "udp", from = 32768, to = 60999, description = "Direct connections to the exit node" }
   }
 
@@ -153,10 +152,7 @@ resource "aws_instance" "this" {
   tags = local.tags
 
   lifecycle {
-    # Both are read when the instance is created, and again when it is replaced
-    # (terraform apply -replace). Without this, publishing a new image would replace a
-    # working relay with one that has no usable token, and a new token would stop and
-    # start the instance to no effect: cloud-init writes the file once.
+    # Apply image and startup changes through an explicit instance replacement.
     ignore_changes = [ami, user_data]
 
     precondition {
